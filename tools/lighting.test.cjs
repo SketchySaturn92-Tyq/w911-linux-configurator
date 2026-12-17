@@ -49,3 +49,29 @@ test("off has no record and a stale profile cannot write", async () => {
   await dev.applyLighting(0, [0x89, 255, 1]);
   assert.deepEqual(writes, [0]);
 });
+
+test("infer both layouts and ignore ambiguous or invalid records", () => {
+  const row = (...bytes) => Uint8Array.from([...bytes, ...Array(22).fill(0)]);
+  assert.equal(W911.speedFirst([row(7, 0, 0), row(3, 1, 5), row(255, 255, 255)]), true);
+  assert.equal(W911.speedFirst([row(5, 7, 0), row(4, 0, 0)]), false);
+  assert.equal(W911.speedFirst([row(4, 0, 1)]), false);
+});
+
+test("force cycles off, writes the record and reactivates the requested mode", async () => {
+  const { dev, writes } = setup();
+  const headers = [];
+  const send = dev.hid.sendFeatureReport;
+  dev.hid.sendFeatureReport = async (id, p) => {
+    if (p[2] === 9 && !p[5]) headers.push(p[8]);
+    return send(id, p);
+  };
+  await dev.applyLighting(0, header, red, true);
+  assert.deepEqual(headers, [0x89, 0x81]);
+  assert.deepEqual(writes, [0, 25, 0]);
+});
+
+test("force restores previous mode after a failed record transfer", async () => {
+  const { dev } = setup(addr => { if (addr === 25) throw new Error("transfer failed"); });
+  await assert.rejects(dev.applyLighting(0, header, red, true), /transfer failed/);
+  assert.equal((await dev.readLighting()).header[0], 0x87);
+});

@@ -235,7 +235,7 @@ const W911 = (() => {
       await this.write(CMD.LIGHT, 0, mode * 25, record25);
     }
 
-    async applyLighting(profile, header, record) {
+    async applyLighting(profile, header, record, force = false) {
       const mode = header[0] & 0x3f;
       if (header.length !== 3 || mode < 1 || mode > 9 || (mode !== 9 && record?.length !== 25)) {
         throw new Error("灯光参数不完整，请重新读取键盘");
@@ -245,19 +245,43 @@ const W911 = (() => {
       };
       const matches = (expected, actual) =>
         expected.length === actual.length && expected.every((v, i) => v === actual[i]);
-      let writeMode = mode !== 9;
       await checkProfile();
-      for (let attempt = 0; attempt < 2; attempt++) {
-        if (writeMode) await this.writeLightingMode(mode, record);
-        // The header triggers an LED refresh even when the mode number is unchanged.
-        await this.writeLightingHeader(header);
-        const light = await this.readLighting();
-        await checkProfile();
-        writeMode = mode !== 9 && !matches(record, light.modes[mode]);
-        if (!writeMode && matches(header, light.header)) return light;
-        this.log(`灯光第 ${attempt + 1} 次写入后，${writeMode ? "灯效参数" : "灯光头"}读回不一致`);
+      let original;
+      try {
+        if (force && mode !== 9) {
+          const previous = await this.read(CMD.LIGHT, 0, 0, 3);
+          if (previous.length !== 3) throw new Error("无法读取原灯光模式");
+          original = previous;
+          await this.writeLightingHeader([(original[0] & 0xc0) | 9, original[1], original[2]]);
+          await sleep(350);
+          await checkProfile();
+        }
+        let writeMode = mode !== 9;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (writeMode) {
+            await this.writeLightingMode(mode, record);
+            if (force) {
+              await sleep(150);
+              await checkProfile();
+            }
+          }
+          // The header triggers a refresh even when the mode number is unchanged.
+          await this.writeLightingHeader(header);
+          if (force) await sleep(350);
+          const light = await this.readLighting();
+          await checkProfile();
+          writeMode = mode !== 9 && !matches(record, light.modes[mode]);
+          if (!writeMode && matches(header, light.header)) return light;
+          this.log(`灯光第 ${attempt + 1} 次写入后，${writeMode ? "灯效参数" : "灯光头"}读回不一致`);
+        }
+        throw new Error("灯光写入未通过校验，请检查 USB 连接并重新读取键盘");
+      } catch (error) {
+        if (original) {
+          await checkProfile();
+          await this.writeLightingHeader(original);
+        }
+        throw error;
       }
-      throw new Error("灯光写入未通过校验，请检查 USB 连接并重新读取键盘");
     }
 
     // Macro stream: [LE16 repeat][LE16 event-byte length][events...], max 512 bytes.
@@ -278,5 +302,17 @@ const W911 = (() => {
     }
   }
 
-  return { Device, CMD, VID, VIDS, PIDS };
+  // W909 issue #11 suggests a second layout. Ambiguous records don't vote.
+  function speedFirst(modes) {
+    let votes = 0;
+    for (const r of modes) {
+      if (!r || r.length !== 25) continue;
+      const speed = r[0] <= 7 && r[1] <= 1 && r[2] <= 5;
+      const legacy = r[0] <= 6 && r[1] <= 7 && r[2] <= 1;
+      votes += Number(speed) - Number(legacy);
+    }
+    return votes > 0;
+  }
+
+  return { Device, CMD, VID, VIDS, PIDS, speedFirst };
 })();

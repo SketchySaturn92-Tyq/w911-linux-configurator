@@ -174,6 +174,7 @@ sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</pre>
       <p class="muted small">键盘只支持固件内置灯效，可调颜色、亮度、速度、方向；不能上传自定义动画或逐键颜色。</p>
       <div class="light-row">
         <label>效果 <select id="lt-mode"></select></label>
+        <label>参数顺序 <select id="lt-layout"><option value="auto">自动推测</option><option value="speed">速度优先</option><option value="legacy">亮度优先（旧版）</option></select></label>
       </div>
       <div id="lt-settings">
         <div class="light-row">
@@ -183,7 +184,9 @@ sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</pre>
         </div>
         <div class="colors" id="lt-colors"></div>
       </div>
-      <div class="actions"><button id="lt-apply" class="primary">写入灯光</button></div>
+      <p class="muted small">强制刷新会先关灯再切回目标效果。常亮时会将七个色槽设为同一颜色。建议先备份。</p>
+      <div class="actions"><button id="lt-apply" class="primary">写入灯光</button><button id="lt-force">强制刷新</button></div>
+      <p class="muted small" id="lt-result" role="status"></p>
     </section>
 
     <section class="card" id="power">
@@ -203,10 +206,10 @@ sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</pre>
 
   <div id="toast" hidden></div>
 
-  <script src="w911-protocol.js?v=21"></script>
+  <script src="w911-protocol.js?v=22"></script>
   <script src="w911-keys.js?v=20"></script>
   <script src="w911-mock.js?v=20"></script>
   <script src="w911-effects.js?v=20"></script>
-  <script src="app.js?v=21"></script>
+  <script src="app.js?v=22"></script>
 </body>
 </html>

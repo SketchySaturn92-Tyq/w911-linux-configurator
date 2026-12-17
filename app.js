@@ -149,7 +149,7 @@
     readOnly = on;
     $("#readonly").hidden = !on;
     document.body.classList.toggle("read-only", on);
-    $$("#ed-apply, #lt-apply, #pw-apply, #profiles button, #restore, #factory, #clear-keys, #copy-profile, #shows button").forEach((b) => (b.disabled = on));
+    $$("#ed-apply, #lt-apply, #lt-force, #pw-apply, #profiles button, #restore, #factory, #clear-keys, #copy-profile, #shows button").forEach((b) => (b.disabled = on));
   }
   function guardWrite() {
     if (readOnly) toast("Connected through the 2.4G receiver, so settings can't be changed. Use the USB cable.", true);
@@ -212,6 +212,10 @@
     const light = await dev.readLighting();
     const power = await dev.readPowerTimers();
     state = { info, profile, keys, knob, light, power, macros: new Map() };
+    $("#lt-layout").value = "auto";
+    $("#lt-result").textContent = "";
+    state.speedFirst = W911.speedFirst(light.modes);
+    $("#lt-layout").options[0].textContent = state.speedFirst ? "自动推测：速度优先" : "自动推测：亮度优先";
     for (let i = 0; i < KEY_COUNT; i++) {
       const v = keyValue(i);
       if (v[0] === K.TYPE.MACRO) state.macros.set(v[2], await dev.readMacro(v[2]));
@@ -517,6 +521,10 @@
 
   // ---------- lighting ----------
   const CONSTANT = 1;
+  function speedFirst() {
+    const layout = $("#lt-layout").value;
+    return layout === "auto" ? state.speedFirst : layout === "speed";
+  }
   function lightRecord(mode) { return state.light.modes[mode]; }
 
   function renderLighting() {
@@ -531,9 +539,13 @@
     const rec = mode >= 1 && mode <= 8 ? lightRecord(mode) : null;
     $("#lt-settings").hidden = !rec;
     if (!rec) return;
-    $("#lt-bright").value = rec[0]; $("#lt-bright-v").textContent = rec[0];
-    $("#lt-speed").value = rec[1]; $("#lt-speed-v").textContent = rec[1];
-    $("#lt-dir").value = String(rec[2] ? 1 : 0);
+    const alt = speedFirst();
+    $("#lt-bright").max = alt ? 5 : 6;
+    $("#lt-bright").value = alt ? 5 - rec[2] : rec[0];
+    $("#lt-bright-v").textContent = $("#lt-bright").value;
+    $("#lt-speed").value = rec[alt ? 0 : 1];
+    $("#lt-speed-v").textContent = $("#lt-speed").value;
+    $("#lt-dir").value = String(rec[alt ? 1 : 2] ? 1 : 0);
     const box = $("#lt-colors");
     box.innerHTML = "";
     const color = (i) => rgbToHex(rec[4 + i * 3], rec[5 + i * 3], rec[6 + i * 3]); // stored R,G,B (verified on the LEDs)
@@ -551,22 +563,24 @@
     }
   }
 
-  async function applyLighting() {
+  async function applyLighting(force = false) {
     if (guardWrite()) return;
     const mode = Number($("#lt-mode").value);
     const h = state.light.header;
     const header = [(h[0] & 0xc0) | mode, h[1], h[2]];
     await busy(async () => {
+      $("#lt-result").textContent = "";
       await stopShow();
       let rec;
       if (mode >= 1 && mode <= 8) {
         rec = Uint8Array.from(lightRecord(mode)); // keep colors the form doesn't show
-        rec[0] = Number($("#lt-bright").value);
-        rec[1] = Number($("#lt-speed").value);
-        rec[2] = Number($("#lt-dir").value);
+        const brightness = Number($("#lt-bright").value);
+        const speed = Number($("#lt-speed").value);
+        const dir = Number($("#lt-dir").value);
+        rec.set(speedFirst() ? [speed, dir, 5 - brightness] : [brightness, speed, dir]);
         const single = $("#lt-colors input[data-single]");
         if (single) {
-          rec.set(hexToRgb(single.value), 4);
+          for (let i = 0; i < (force ? 7 : 1); i++) rec.set(hexToRgb(single.value), 4 + i * 3);
           rec[3] = 0x01; // select color 1 only
         } else {
           let mask = 0;
@@ -577,8 +591,16 @@
           rec[3] = mask;
         }
       }
-      state.light = await dev.applyLighting(state.profile, header, rec);
+      try {
+        state.light = await dev.applyLighting(state.profile, header, rec, force);
+      } catch (e) {
+        $("#lt-result").textContent = e.message;
+        throw e;
+      }
       renderLighting();
+      $("#lt-result").textContent = (DEMO ? "模拟设备 · " : "") + (force ? "强制刷新" : "普通写入") +
+        " · 读回一致 · 模式 " + mode + (rec ? " · 参数 " + Array.from(rec.slice(0, 4)).join(", ") : "") +
+        "。若实灯未变，请切换参数顺序后重新设置并强制刷新。";
       toast(DEMO ? "演示模式：仅在模拟设备中生效" : "灯光配置已写入并读回核对");
     });
   }
@@ -590,11 +612,12 @@
     const mode = light ? light.header[0] & 0x3f : 0;
     const rec = light?.modes[mode];
     if (!rec) return null; // LED off, or not loaded
-    const k = 0.3 + (0.7 * Math.min(6, rec[0])) / 6;
+    const alt = speedFirst();
+    const k = 0.3 + 0.7 * (alt ? Math.max(0, 5 - rec[2]) / 5 : Math.min(6, rec[0]) / 6);
     const colors = [0, 1, 2, 3, 4, 5, 6].filter((i) => rec[3] & (1 << i)).map((i) => Array.from(rec.slice(4 + i * 3, 7 + i * 3)));
     const scale = (c, f) => c.map((v) => v * f);
     if (mode === CONSTANT) return scale(colors[0] || Array.from(rec.slice(4, 7)), k);
-    const p = t * (0.15 + rec[1] * 0.08);
+    const p = t * (0.15 + rec[alt ? 0 : 1] * 0.08);
     const wave = mode === 2 || mode === 3 || mode === 7 || mode === 8; // flowing/mono water, neon, ambilight
     if (wave) {
       const pos = p - x * 0.8;
@@ -897,7 +920,9 @@
     $("#lt-mode").addEventListener("change", (e) => renderLightSettings(Number(e.target.value)));
     $("#lt-bright").addEventListener("input", (e) => ($("#lt-bright-v").textContent = e.target.value));
     $("#lt-speed").addEventListener("input", (e) => ($("#lt-speed-v").textContent = e.target.value));
-    $("#lt-apply").addEventListener("click", applyLighting);
+    $("#lt-layout").addEventListener("change", () => renderLightSettings(Number($("#lt-mode").value)));
+    $("#lt-apply").addEventListener("click", () => applyLighting());
+    $("#lt-force").addEventListener("click", () => applyLighting(true));
     if ($("#show-list")) $("#show-list").addEventListener("click", (e) => {
       const b = e.target.closest("button[data-show]");
       if (b && dev && state) startShow(Number(b.dataset.show));
