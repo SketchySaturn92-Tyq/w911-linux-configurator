@@ -110,3 +110,15 @@ test("constant keeps the original selected slot across a device round trip", asy
   assert.deepEqual([...saved.modes[1].slice(4)], Array(7).fill([250, 0, 123]).flat());
   assert.equal(colors.hex(colors.draft(saved.modes[1]).rgb()), "#FA007B");
 });
+
+test("custom solid colors preserve selected brightness and unrelated bytes in both layouts", () => {
+  for (const [alt, brightness, expected] of [[true, 2, [7, 1, 3]], [false, 4, [4, 1, 0]]]) {
+    for (const value of ["#BC7DF8", "#28CDA9", "#03172F", "#FFFFFF", "#000000"]) {
+      const source = Uint8Array.from([7, 1, 0, 16, ...Array(21).fill(0)]);
+      const rgb = colors.parse(value);
+      const out = colors.solidRecord(source, rgb, brightness, alt);
+      assert.deepEqual([...out], [...expected, 16, ...Array(7).fill([...rgb]).flat()]);
+      assert.equal(source[0], 7);
+    }
+  }
+});

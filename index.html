@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=23">
+  <link rel="stylesheet" href="style.css?v=24">
 </head>
 <body>
   <header>
@@ -184,8 +184,8 @@ sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</pre>
         </div>
         <div class="colors" id="lt-colors"></div>
       </div>
-      <p class="muted small">编辑颜色会自动启用该色槽。「设为常亮」会切换到最高亮度常亮，并用当前颜色覆盖常亮的七个色槽。强制刷新会先关灯再切回目标效果。建议先备份。</p>
-      <div class="actions"><button id="lt-apply" class="primary">写入灯光</button><button id="lt-force">强制刷新</button></div>
+      <p class="muted small">「写入当前颜色」按所选亮度切换为常亮，覆盖常亮的七个色槽。要保留动态效果，请用「写入所选灯效」。</p>
+      <div class="actions"><button id="lt-apply">写入所选灯效</button><button id="lt-force">强制刷新</button></div>
       <p class="muted small" id="lt-result" role="status"></p>
     </section>
 
@@ -206,11 +206,11 @@ sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</pre>
 
   <div id="toast" hidden></div>
 
-  <script src="w911-protocol.js?v=23"></script>
+  <script src="w911-protocol.js?v=24"></script>
   <script src="w911-keys.js?v=20"></script>
   <script src="w911-mock.js?v=20"></script>
   <script src="w911-effects.js?v=20"></script>
-  <script src="w911-colors.js?v=23"></script>
-  <script src="app.js?v=23"></script>
+  <script src="w911-colors.js?v=24"></script>
+  <script src="app.js?v=24"></script>
 </body>
 </html>

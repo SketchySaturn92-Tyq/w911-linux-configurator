@@ -29,23 +29,32 @@ const W911Colors = (() => {
     };
   }
 
+  function solidRecord(record, rgb, brightness, speedFirst) {
+    const target = draft(record);
+    target.set(rgb);
+    const out = target.encode(true, true);
+    out[speedFirst ? 2 : 0] = speedFirst ? 5 - brightness : brightness;
+    return out;
+  }
+
   function mount(root, changed) {
     const find = selector => root.querySelector(selector);
     const presets = ["FF0000","FF8000","FFDD00","00FF00","00FFFF","007AFF","0000FF","AB45FF","FF0080","FFFFFF","000000"];
     root.innerHTML = `
       <div class="palette">
-        <div id="lt-preview"></div>
+        <label id="lt-preview"><input type="color" aria-label="选择自定义颜色"><span>自定义颜色</span></label>
         <div class="mix">
           <div class="swatches">${presets.map(c => `<button type="button" aria-label="#${c}" title="#${c}" style="background:#${c}"></button>`).join("")}</div>
           ${["R","G","B"].map(c => `<label>${c}<input type="range" min="0" max="255"><output></output></label>`).join("")}
         </div>
         <div class="color-value">
-          <label>HEX<input id="lt-hex" spellcheck="false" autocomplete="off" maxlength="7" placeholder="#FF0000"></label>
-          <button id="lt-solid" type="button">设为常亮</button>
+          <label>HEX<input id="lt-hex" spellcheck="false" autocomplete="off" maxlength="7" placeholder="#RRGGBB"></label>
+          <button id="lt-solid" class="primary" type="button">写入当前颜色</button>
         </div>
       </div>
       <div class="color-slots"></div>`;
     const input = find("#lt-hex");
+    const custom = find("#lt-preview input");
     const sliders = Array.from(root.querySelectorAll("input[type=range]"));
     const slots = find(".color-slots");
     let current, single;
@@ -53,6 +62,7 @@ const W911Colors = (() => {
       const rgb = current.rgb();
       if (!typing) input.value = hex(rgb);
       input.setCustomValidity("");
+      custom.value = hex(rgb);
       find("#lt-preview").style.background = hex(rgb);
       sliders.forEach((s, i) => {
         s.value = rgb[i];
@@ -78,10 +88,11 @@ const W911Colors = (() => {
     }
     function edit(rgb, typing = false) {
       changed();
-      if (!rgb) return input.setCustomValidity("请填写六位十六进制颜色，例如 #FF0000");
+      if (!rgb) return input.setCustomValidity("请填写六位十六进制颜色");
       current.set(rgb);
       refresh(typing);
     }
+    custom.oninput = custom.onchange = () => edit(parse(custom.value));
     input.oninput = () => edit(parse(input.value), true);
     sliders.forEach(s => s.oninput = () => edit(sliders.map(el => Number(el.value))));
     find(".swatches").onclick = e => { if (e.target.title) edit(parse(e.target.title)); };
@@ -90,5 +101,5 @@ const W911Colors = (() => {
       valid: () => input.reportValidity()
     };
   }
-  return { mount, draft, hex, parse };
+  return { mount, draft, hex, parse, solidRecord };
 })();

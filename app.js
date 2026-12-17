@@ -541,7 +541,9 @@
   }
 
   function renderLightSettings(mode) {
-    const rec = mode >= 1 && mode <= 8 ? lightRecord(mode) : null;
+    // Keep custom color selection available even when the device starts with LEDs off.
+    const source = mode === 9 ? CONSTANT : mode;
+    const rec = source >= 1 && source <= 8 ? lightRecord(source) : null;
     $("#lt-settings").hidden = !rec;
     if (!rec) return;
     const alt = speedFirst();
@@ -551,13 +553,13 @@
     $("#lt-speed").value = rec[alt ? 0 : 1];
     $("#lt-speed-v").textContent = $("#lt-speed").value;
     $("#lt-dir").value = String(rec[alt ? 1 : 2] ? 1 : 0);
-    picker.show(colors(mode), mode === CONSTANT);
+    picker.show(colors(source), source === CONSTANT);
   }
 
   async function applyLighting(force = false, solid = false) {
     if (guardWrite() || !state?.light || document.body.classList.contains("busy")) return;
     const selected = Number($("#lt-mode").value);
-    if (selected !== 9 && !picker.valid()) return;
+    if ((solid || selected !== 9) && !picker.valid()) return;
     const mode = solid ? CONSTANT : selected;
     const session = state;
     const device = dev;
@@ -568,11 +570,8 @@
       try {
         let rec;
         if (solid) {
-          // Bypass effect controls. [6,0,0] is full brightness in either layout.
-          const target = W911Colors.draft(lightRecord(CONSTANT));
-          target.set(colors(selected).rgb());
-          rec = target.encode(true, true);
-          rec.set([6, 0, 0]);
+          const rgb = colors(selected === 9 ? CONSTANT : selected).rgb();
+          rec = W911Colors.solidRecord(lightRecord(CONSTANT), rgb, Number($("#lt-bright").value), speedFirst());
         } else if (mode >= 1 && mode <= 8) {
           rec = colors(mode).encode(mode === CONSTANT, force && mode === CONSTANT);
           const brightness = Number($("#lt-bright").value);
@@ -928,6 +927,7 @@
     $("#lt-bright").addEventListener("input", (e) => ($("#lt-bright-v").textContent = e.target.value));
     $("#lt-speed").addEventListener("input", (e) => ($("#lt-speed-v").textContent = e.target.value));
     $("#lt-layout").addEventListener("change", () => renderLightSettings(Number($("#lt-mode").value)));
+
     $("#lt-solid").addEventListener("click", () => applyLighting(false, true));
     $("#lt-apply").addEventListener("click", () => applyLighting());
     $("#lt-force").addEventListener("click", () => applyLighting(true));
