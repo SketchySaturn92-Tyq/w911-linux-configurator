@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=25">
+  <link rel="stylesheet" href="style.css?v=26">
 </head>
 <body>
   <header>
@@ -185,6 +185,7 @@ sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</pre>
         <div class="colors" id="lt-colors"></div>
       </div>
       <p class="muted small">「写入当前颜色」按所选亮度切换为常亮，覆盖常亮的七个色槽。要保留动态效果，请用「写入所选灯效」。</p>
+      <label class="check"><input type="checkbox" id="lt-reload"> 常亮兼容模式（实验性） · 写入后短暂关灯再恢复</label>
       <div class="actions"><button id="lt-apply">写入所选灯效</button><button id="lt-force">强制刷新</button></div>
       <p class="muted small" id="lt-result" role="status"></p>
       <details>
@@ -212,11 +213,11 @@ sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</pre>
 
   <div id="toast" hidden></div>
 
-  <script src="w911-protocol.js?v=25"></script>
+  <script src="w911-protocol.js?v=26"></script>
   <script src="w911-keys.js?v=20"></script>
   <script src="w911-mock.js?v=20"></script>
   <script src="w911-effects.js?v=20"></script>
-  <script src="w911-colors.js?v=25"></script>
-  <script src="app.js?v=25"></script>
+  <script src="w911-colors.js?v=26"></script>
+  <script src="app.js?v=26"></script>
 </body>
 </html>

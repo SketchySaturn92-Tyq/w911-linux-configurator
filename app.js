@@ -213,6 +213,7 @@
     $("#lt-result").textContent = "";
     $("#lt-report").textContent = "";
     state.colors = new Map();
+    $("#lt-reload").checked = W911.needsModeReload(info);
     state.speedFirst = W911.speedFirst(light.modes);
     $("#lt-layout").options[0].textContent = state.speedFirst ? "自动推测：速度优先" : "自动推测：亮度优先";
     for (let i = 0; i < KEY_COUNT; i++) {
@@ -565,6 +566,7 @@
     if (mode < 1 || mode > 9) return toast("请先选择灯效", true);
     const session = state;
     const device = dev;
+    const reloadMode = force || (mode === CONSTANT && $("#lt-reload").checked);
     const h = session.light.header;
     // Vendor LED_MAP uses 0x81..0x89. Preserve the device's LED mask.
     const header = [0x80 | mode, h[1], h[2]];
@@ -586,7 +588,9 @@
         await stopShow();
         if (session !== state || device !== dev) throw new Error("设备已变化，请重新读取");
         session.lastLighting = { header, rec };
-        const light = await device.applyLighting(session.profile, header, rec, force);
+        session.transition = null;
+        const light = await device.applyLighting(session.profile, header, rec, reloadMode);
+        session.transition = light.transition;
         if (session !== state || device !== dev) return;
         session.light = light;
         const verified = rec && W911Colors.draft(light.modes[mode]);
@@ -603,6 +607,7 @@
           }
         }
         result.textContent = (DEMO ? "模拟设备 · " : "") + LIGHT_MODES[mode - 1] +
+          (light.transition ? " · 已读回关灯 → 目标模式" : "") +
           " · 配置两次读回一致，实际灯色请以键盘为准 " + active.join("  ");
         toast(DEMO ? "演示模式：仅在模拟设备中生效" : "灯光配置已写入并读回核对");
       } catch (e) {
@@ -952,6 +957,18 @@
           "当前记录 " + (light.modes[mode] ? device.hex(light.modes[mode]) : "无"),
           "常亮记录 " + device.hex(light.modes[1])
         ];
+        if (session.transition) line.push("切换回包 " + device.hex(session.transition));
+        if (session.previousLight && session.previousProfile === profile) {
+          const before = session.previousLight;
+          const changes = [];
+          for (let i = 1; i <= 8; i++) {
+            if (light.modes[i].some((v, j) => before.modes[i][j] !== v)) changes.push(i);
+          }
+          line.push("模式头 " + device.hex(before.header) + " → " + device.hex(light.header) +
+            " · 变化的记录 " + (changes.join(", ") || "无"));
+        }
+        session.previousLight = light;
+        session.previousProfile = profile;
         if (last) line.push("上次请求 " + device.hex(last.header) + " / " + (last.rec ? device.hex(last.rec) : "关灯"));
         const text = line.join("\n");
         report.textContent = text + (session.probe ? "\n\n上一次读取\n" + session.probe : "");

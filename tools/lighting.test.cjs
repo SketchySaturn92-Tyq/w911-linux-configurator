@@ -57,7 +57,7 @@ test("infer both layouts and ignore ambiguous or invalid records", () => {
   assert.equal(W911.speedFirst([row(4, 0, 1)]), false);
 });
 
-test("force cycles off, writes the record and reactivates the requested mode", async () => {
+test("force verifies the new record before leaving and re-entering the selected mode", async () => {
   const { dev, writes } = setup();
   const headers = [];
   const send = dev.hid.sendFeatureReport;
@@ -66,8 +66,8 @@ test("force cycles off, writes the record and reactivates the requested mode", a
     return send(id, p);
   };
   await dev.applyLighting(0, header, red, true);
-  assert.deepEqual(headers, [0x89, 0x81, 0x81]);
-  assert.deepEqual(writes, [0, 0, 25, 0]);
+  assert.deepEqual(headers, [0x81, 0x89, 0x81]);
+  assert.deepEqual(writes, [0, 25, 0, 0]);
 });
 
 test("force restores previous mode after a failed record transfer", async () => {
@@ -199,4 +199,39 @@ test("a failed USB header stops its record and releases the queue", async () => 
   await assert.rejects(dev.writeLightingEffect(header, red), /USB transfer/);
   assert.deepEqual(writes, [0]);
   assert.equal(await dev.readProfile(), 0);
+});
+
+test("B01 3.0.3605 compatibility is scoped to the observed device", () => {
+  const info = { board: "K2009-B01-261104", firmware: "3.0.3605" };
+  assert.equal(W911.needsModeReload(info), true);
+  assert.equal(W911.needsModeReload({ ...info, board: "K2009-B00.260421" }), false);
+  assert.equal(W911.needsModeReload({ ...info, firmware: "2.3.0003" }), false);
+});
+
+test("a display that latches only on mode entry picks up the new palette", async () => {
+  const { dev } = setup();
+  const green = Uint8Array.from([4, 0, 0, 1, ...Array(7).fill([0, 255, 0]).flat()]);
+  await dev.writeLightingHeader(header);
+  await dev.writeLightingMode(1, green);
+  const send = dev.hid.sendFeatureReport;
+  let active = 1, stored = green, visible = green;
+  dev.hid.sendFeatureReport = async (id, p) => {
+    if (p[2] === 9 && p[5] === 25) stored = p.slice(8, 33);
+    if (p[2] === 9 && !p[5]) {
+      const next = p[8] & 63;
+      if (next !== active && next === 1) visible = stored;
+      active = next;
+    }
+    return send(id, p);
+  };
+  const custom = colors.solidRecord(green, [35, 78, 206], 4, false);
+  const result = await dev.applyLighting(0, header, custom, true);
+  assert.deepEqual([...result.transition], [129, 137, 129]);
+  assert.deepEqual([...visible], [...custom]);
+});
+
+test("ignored off request cannot produce a false transition confirmation", async () => {
+  const { dev } = setup((addr, n) => n === 3);
+  await assert.rejects(dev.applyLighting(0, header, red, true), /未返回关灯模式/);
+  assert.equal((await dev.readLighting()).header[0], 0x87);
 });

@@ -295,23 +295,32 @@ const W911 = (() => {
           const previous = (await this.read(CMD.LIGHT, 0, 0, 25)).slice(0, 3);
           if (previous.length !== 3) throw new Error("无法读取原灯光模式");
           original = previous;
-          await this.writeLightingHeader([0x89, original[1], original[2]]);
-          await sleep(350);
           await checkProfile();
         }
         for (let attempt = 0; attempt < 2; attempt++) {
           await this.writeLightingEffect(header, record);
           await sleep(350);
           await checkProfile();
-          if (force && mode !== 9) {
-            // Some related boards refresh only on the final header.
-            await this.writeLightingHeader(header);
-            await sleep(350);
-          }
           const light = await this.readLighting();
           await checkProfile();
           const modeOK = mode === 9 || matches(record, light.modes[mode]);
           if (modeOK && matches(header, light.header)) {
+            if (original) {
+              // A mode transition may load the stored palette only on entry.
+              // Stage AND verify it before leaving, then verify the off state too.
+              const off = [0x89, header[1], header[2]];
+              await this.writeLightingHeader(off);
+              await sleep(400);
+              const interim = (await this.read(CMD.LIGHT, 0, 0, 25)).slice(0, 3);
+              await checkProfile();
+              await this.writeLightingHeader(header);
+              await sleep(350);
+              await checkProfile();
+              if (!matches(off, interim)) {
+                throw new Error("设备未返回关灯模式，无法确认灯效切换");
+              }
+              light.transition = [header[0], interim[0], header[0]];
+            }
             // Check again after the device has had time to reload its live profile.
             await sleep(450);
             const stable = (await this.read(CMD.LIGHT, 0, 0, 25)).slice(0, 3);
@@ -362,5 +371,9 @@ const W911 = (() => {
     return votes > 0;
   }
 
-  return { Device, CMD, VID, VIDS, PIDS, speedFirst };
+  function needsModeReload(info) {
+    return info?.board === "K2009-B01-261104" && info.firmware === "3.0.3605";
+  }
+
+  return { Device, CMD, VID, VIDS, PIDS, speedFirst, needsModeReload };
 })();
