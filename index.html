@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=26">
+  <link rel="stylesheet" href="style.css?v=27">
 </head>
 <body>
   <header>
@@ -192,6 +192,8 @@ sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</pre>
         <summary>USB 灯光诊断</summary>
         <p class="muted small">只读取设备和灯光信息。可在按键盘背面的灯效键前后各读一次，比较实机模式变化。数据仅在本页显示。</p>
         <button id="lt-probe">读取 USB 诊断</button>
+        <button id="lt-watch">检测背面 RGB 键（10 秒）</button>
+        <p id="lt-watch-result" role="status"></p>
         <pre id="lt-report" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>
       </details>
     </section>
@@ -213,11 +215,11 @@ sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</pre>
 
   <div id="toast" hidden></div>
 
-  <script src="w911-protocol.js?v=26"></script>
+  <script src="w911-protocol.js?v=27"></script>
   <script src="w911-keys.js?v=20"></script>
   <script src="w911-mock.js?v=20"></script>
   <script src="w911-effects.js?v=20"></script>
-  <script src="w911-colors.js?v=26"></script>
-  <script src="app.js?v=26"></script>
+  <script src="w911-colors.js?v=27"></script>
+  <script src="app.js?v=27"></script>
 </body>
 </html>

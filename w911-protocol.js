@@ -235,6 +235,30 @@ const W911 = (() => {
       await this.write(CMD.KNOB, layer, slot * 4, value4);
     }
 
+    // Compare the physical RGB switch with the register used by the web UI.
+    // Only issue read requests. Do not repeatedly fetch the eight palettes.
+    async watchLightingMode(profile, ready, connected) {
+      const guard = async () => {
+        if (!connected() || await this.readProfile() !== profile) throw new Error("设备或配置已切换，检测已停止");
+      };
+      const readHeader = async () => (await this.read(CMD.LIGHT, 0, 0, 25)).slice(0, 3);
+      await guard();
+      const before = await readHeader();
+      ready(before);
+      const end = Date.now() + 10000;
+      while (Date.now() < end) {
+        await sleep(350);
+        if (!connected()) throw new Error("设备已断开");
+        const after = await readHeader();
+        if (after.some((b, i) => b !== before[i])) {
+          await guard();
+          return { before, after };
+        }
+      }
+      await guard();
+      return { before, after: null };
+    }
+
     async readLighting() {
       const header = (await this.read(CMD.LIGHT, 0, 0, 25)).slice(0, 3);
       const modes = [];

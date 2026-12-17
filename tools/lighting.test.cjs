@@ -235,3 +235,39 @@ test("ignored off request cannot produce a false transition confirmation", async
   await assert.rejects(dev.applyLighting(0, header, red, true), /未返回关灯模式/);
   assert.equal((await dev.readLighting()).header[0], 0x87);
 });
+
+test("read the full 3.0.3605 firmware and 16-byte B01 board ID from Feature 6", async () => {
+  const source = readFileSync(join(__dirname, "..", "w911-protocol.js"), "utf8");
+  const api = vm.runInNewContext(source + "\n;W911", { setTimeout, TextDecoder });
+  let packet;
+  const dev = new api.Device({
+    async sendFeatureReport(id, p) {
+      assert.equal(id, 6);
+      assert.equal(p[2], 0xf0);
+      packet = p;
+    },
+    async receiveFeatureReport() {
+      const value = packet[4] === 1 ? "3.0.3605" : "K2009-B01-261104";
+      assert.equal(value.length, packet[7]);
+      packet.set(Buffer.from(value), 8);
+      return new DataView(Uint8Array.from([6,...packet]).buffer);
+    }
+  });
+  assert.equal(api.needsModeReload(await dev.readInfo()), true);
+});
+
+test("physical mode probe sends only reads and detects a changed header", async () => {
+  const { dev, writes } = setup();
+  let changed = false;
+  const receive = dev.hid.receiveFeatureReport;
+  dev.hid.receiveFeatureReport = async () => {
+    const view = await receive();
+    if (changed && view.getUint8(3) === 0x89) view.setUint8(9, 0x88);
+    return view;
+  };
+  const result = await dev.watchLightingMode(0, () => { changed = true; }, () => true);
+  assert.deepEqual([...result.before], [0x87,255,1]);
+  assert.deepEqual([...result.after], [0x88,255,1]);
+  await assert.rejects(dev.watchLightingMode(1, () => {}, () => true), /配置已切换/);
+  assert.deepEqual(writes, []);
+});

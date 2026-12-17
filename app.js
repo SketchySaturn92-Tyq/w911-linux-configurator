@@ -7,7 +7,7 @@
 
   const KEY_COUNT = 80;               // matrix indexes 0..79 (index = row*8 + col)
   const MACRO_SLOTS = 16;
-  const TESTED_FIRMWARE = "2.3.0003";
+  const WEB_VERSION = 27;
   // W911 physical layout: 6 + 6 + 6 + 4 keycaps.
   // The matrix is transposed: slot = physical_column * 8 + physical_row (see KBconfig.ini in the vendor app).
   // 120 fine columns x 4 rows. Widths come from the STEP keycap models:
@@ -220,11 +220,13 @@
       const v = keyValue(i);
       if (v[0] === K.TYPE.MACRO) state.macros.set(v[2], await dev.readMacro(v[2]));
     }
-    $("#info").textContent = `固件 ${info.firmware} · ${info.board}`;
+    $("#info").textContent = `网页 V${WEB_VERSION} · ${DEMO ? "模拟" : "设备"}固件 ${info.firmware} · 板号 ${info.board}`;
+    $("#lt-watch-result").textContent = "";
     const fw = $("#fw-warning");
-    fw.hidden = info.firmware === TESTED_FIRMWARE;
-    fw.innerHTML = `<b>未验证的固件版本。</b>本页在固件 ${TESTED_FIRMWARE} 上测试过；你的键盘报告的是
-      <b>${info.firmware || "未知"}</b>。只读查看是安全的；写入前请先点“备份配置”，以便恢复。`;
+    fw.hidden = DEMO || (info.firmware === "2.3.0003" && info.board === "K2009-B00.260421");
+    fw.textContent = W911.needsModeReload(info)
+      ? "已识别 K2009-B01 固件 3.0.3605。常亮兼容模式仍在测试，配置读回不能确认实灯颜色。建议先备份。"
+      : "该固件与板号组合尚未验证，请先备份配置。";
     renderLighting();
     renderAll();
   }
@@ -937,6 +939,23 @@
     $("#lt-speed").addEventListener("input", (e) => ($("#lt-speed-v").textContent = e.target.value));
     $("#lt-layout").addEventListener("change", () => renderLightSettings(Number($("#lt-mode").value)));
 
+    $("#lt-watch").addEventListener("click", () => busy(async () => {
+      const device = dev, session = state;
+      const output = $("#lt-watch-result");
+      output.textContent = "正在读取初始模式…";
+      try {
+        const { before, after } = await device.watchLightingMode(session.profile, start => {
+          output.textContent = "初始模式头 " + device.hex(start) + "。请在 10 秒内短按一次键盘背面 RGB 键。";
+        }, () => device === dev && session === state);
+        if (device !== dev || session !== state) return;
+        output.textContent = after
+          ? "检测到实体键切换：" + device.hex(before) + " → " + device.hex(after) + "。请对照实灯，重新读取配置后再编辑。"
+          : "10 秒内未检测到 USB 模式头变化。初始值 " + device.hex(before) + "。请记录实灯是否变化。";
+      } catch (e) {
+        output.textContent = e.message;
+        throw e;
+      }
+    }));
     $("#lt-probe").addEventListener("click", () => busy(async () => {
       const device = dev, session = state;
       const report = $("#lt-report");
