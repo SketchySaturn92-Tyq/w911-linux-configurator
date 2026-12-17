@@ -24,17 +24,17 @@ function setup(drop) {
   return { dev: new W911.Device(hid), writes };
 }
 
-test("restore a lost color record and refresh even in the same mode", async () => {
+test("retry the pair when the initial mode selection is lost", async () => {
   const { dev, writes } = setup((addr, n) => n === 1);
   const light = await dev.applyLighting(0, header, red);
   assert.deepEqual([...light.modes[1]], [...red]);
-  assert.deepEqual(writes, [25, 0, 25, 0]);
+  assert.deepEqual(writes, [0, 25, 0, 25]);
 });
 
-test("retry only the header when the mode record persisted", async () => {
+test("retry the pair if the record was ignored", async () => {
   const { dev, writes } = setup((addr, n) => n === 2);
   await dev.applyLighting(0, header, red);
-  assert.deepEqual(writes, [25, 0, 0]);
+  assert.deepEqual(writes, [0, 25, 0, 25]);
 });
 
 test("reject ignored writes after one retry", async () => {
@@ -66,8 +66,8 @@ test("force cycles off, writes the record and reactivates the requested mode", a
     return send(id, p);
   };
   await dev.applyLighting(0, header, red, true);
-  assert.deepEqual(headers, [0x89, 0x81]);
-  assert.deepEqual(writes, [0, 25, 0]);
+  assert.deepEqual(headers, [0x89, 0x81, 0x81]);
+  assert.deepEqual(writes, [0, 0, 25, 0]);
 });
 
 test("force restores previous mode after a failed record transfer", async () => {
@@ -121,4 +121,82 @@ test("custom solid colors preserve selected brightness and unrelated bytes in bo
       assert.equal(source[0], 7);
     }
   }
+});
+
+test("W911 USB selects an effect before sending its record, even when memory accepts either order", async () => {
+  const { dev } = setup();
+  const send = dev.hid.sendFeatureReport;
+  let active = 7, visible;
+  const writes = [];
+  dev.hid.sendFeatureReport = async (id, p) => {
+    assert.equal(id, 6);
+    assert.equal(p.length, 40);
+    if (p[2] === 9) {
+      writes.push([...p]);
+      if (!p[5]) active = p[8] & 63;
+      else if (p[5] === 25 * active) visible = [...p.slice(12, 15)];
+    }
+    return send(id, p);
+  };
+  const record = Uint8Array.from([7, 0, 0, 1, ...Array(7).fill([33, 144, 157]).flat()]);
+  await dev.applyLighting(0, header, record);
+  assert.deepEqual(visible, [33, 144, 157]);
+  assert.deepEqual(writes[0], [0,1,9,2,0,0,0,25,...header,...Array(29).fill(0)]);
+  assert.deepEqual(writes[1], [0,1,9,3,0,25,0,25,...record,...Array(7).fill(0)]);
+});
+
+test("accept 40-byte payload and 41-byte numbered report, reject wrong address and short data", async () => {
+  const { dev } = setup();
+  const receive = dev.hid.receiveFeatureReport;
+  const numbered = await dev.readLighting();
+  dev.hid.receiveFeatureReport = async () => new DataView((await receive()).buffer, 1);
+  assert.deepEqual(await dev.readLighting(), numbered);
+  for (const short of [true, false]) {
+    dev.hid.receiveFeatureReport = async () => {
+      const view = await receive();
+      if (short) return new DataView(view.buffer, 1, 32);
+      view.setUint8(6, 25);
+      return view;
+    };
+    await assert.rejects(dev.readLighting(), /回包无效/);
+  }
+});
+
+test("choose the wired vendor interface of the correct report size", async () => {
+  const hid = (pid, usagePage, count) => ({
+    productId: pid, opened: true,
+    collections: [{usagePage, featureReports: [{reportId: 6, items: [{reportSize: 8, reportCount: count}]}]}]
+  });
+  const usb = hid(0x4100, 0xff01, 40);
+  const receiver = hid(0x4101, 0xff01, 40);
+  const device = await W911.Device.pick([receiver, hid(0x4100, 0xff01, 32), hid(0x4100, 1, 40), usb]);
+  assert.equal(device.hid, usb);
+  await assert.rejects(new W911.Device(receiver).applyLighting(0, header, red), /USB/);
+});
+
+test("delayed rollback and disconnection cannot report success", async () => {
+  const { dev } = setup();
+  const send = dev.hid.sendFeatureReport;
+  let checks = 0;
+  dev.hid.sendFeatureReport = async (id, p) => {
+    if (p[2] === 0x89 && !p[5] && ++checks === 2) await send(6, dev.packet(9, 0, 0, 3, [0x87, 255, 1]));
+    return send(id, p);
+  };
+  await assert.rejects(dev.applyLighting(0, header, red), /延迟复查/);
+  dev.hid.receiveFeatureReport = async () => { throw new Error("disconnected"); };
+  await assert.rejects(dev.applyLighting(0, header, red), /disconnected/);
+});
+
+test("restore writes inactive records first and finishes with the selected effect", async () => {
+  const { dev, writes } = setup();
+  const { modes } = await dev.readLighting();
+  await dev.restoreLighting(header, modes);
+  assert.deepEqual(writes, [50, 75, 100, 125, 150, 175, 200, 0, 25]);
+});
+
+test("a failed USB header stops its record and releases the queue", async () => {
+  const { dev, writes } = setup((addr, n) => { if (n === 1) throw new Error("USB transfer"); });
+  await assert.rejects(dev.writeLightingEffect(header, red), /USB transfer/);
+  assert.deepEqual(writes, [0]);
+  assert.equal(await dev.readProfile(), 0);
 });

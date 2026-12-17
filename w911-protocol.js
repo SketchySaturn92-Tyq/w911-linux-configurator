@@ -43,7 +43,20 @@ const W911 = (() => {
     }
 
     static hasConfigReport(dev) {
-      return dev.collections.some((c) => (c.featureReports || []).some((r) => r.reportId === REPORT_ID));
+      return Device.configRank(dev) > 0;
+    }
+
+    static configRank(dev) {
+      let rank = 0;
+      for (const collection of dev.collections) {
+        for (const report of collection.featureReports || []) {
+          if (report.reportId !== REPORT_ID) continue;
+          const bits = (report.items || []).reduce((n, item) => n + item.reportSize * item.reportCount, 0);
+          if (bits && bits !== 320) continue;
+          rank = Math.max(rank, 1 + Number(bits === 320) + 2 * Number(collection.usagePage === 0xff01));
+        }
+      }
+      return rank;
     }
 
     static async request(log) {
@@ -60,7 +73,7 @@ const W911 = (() => {
     static async pick(devices, log) {
       // Prefer the cable connection; the 2.4G receiver only relays when the keyboard is in 2.4G mode.
       const candidates = devices.filter(Device.hasConfigReport)
-        .sort((a, b) => (a.productId === 0x4100 ? -1 : 0) - (b.productId === 0x4100 ? -1 : 0));
+        .sort((a, b) => a.productId - b.productId || Device.configRank(b) - Device.configRank(a));
       if (!candidates.length) return null;
       const hid = candidates[0];
       if (!hid.opened) await hid.open();
@@ -106,6 +119,7 @@ const W911 = (() => {
       const dv = await this.hid.receiveFeatureReport(REPORT_ID);
       let b = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
       if (b.length === 41 && b[0] === REPORT_ID) b = b.subarray(1);
+      this.featureBytes = dv.byteLength;
       return b;
     }
 
@@ -121,11 +135,14 @@ const W911 = (() => {
         for (let i = 0; i < 15; i++) {
           await sleep(i === 0 ? 10 : 20);
           const r = await this.receive();
-          if (r[2] === p[2] && r[3] === p[3]) {
+          // A stale or short report must not count as a verified lighting read.
+          if (cmd === CMD.LIGHT && (r.length !== 40 || !p.subarray(0, 8).every((v, j) => r[j] === v))) continue;
+          if (r[2] === p[2] && r[3] === p[3] && r.length >= 8 + len) {
             this.log(`RD ${this.hex(p.subarray(2, 8))} -> ${this.hex(r.subarray(8, 8 + len))}`);
             return r.slice(8, 8 + len);
           }
         }
+        if (cmd === CMD.LIGHT) throw new Error(`灯光 USB 回包无效，地址 ${addr}，收到 ${this.featureBytes} 字节`);
         throw new Error(`No reply to read cmd 0x${(cmd | 0x80).toString(16)}`);
       });
     }
@@ -219,7 +236,7 @@ const W911 = (() => {
     }
 
     async readLighting() {
-      const header = await this.read(CMD.LIGHT, 0, 0, 3);
+      const header = (await this.read(CMD.LIGHT, 0, 0, 25)).slice(0, 3);
       const modes = [];
       for (let m = 1; m <= 8; m++) modes[m] = await this.readLong(CMD.LIGHT, 0, m * 25, 25);
       return { header, modes };
@@ -235,7 +252,33 @@ const W911 = (() => {
       await this.write(CMD.LIGHT, 0, mode * 25, record25);
     }
 
+    // SXS-W911 V1.0.7 selects the effect before sending its record.
+    // One queue entry keeps the pair together. A failed header stops the record.
+    writeLightingEffect(header, record) {
+      const mode = header[0] & 0x3f;
+      if (mode === 9) return this.writeLightingHeader(header);
+      if (mode < 1 || mode > 8 || record?.length !== 25) throw new Error("灯效记录无效");
+      return this.run(async () => {
+        for (const [addr, data] of [[0, header], [mode * 25, record]]) {
+          const packet = this.packet(CMD.LIGHT, 0, addr, 25, data);
+          await this.hid.sendFeatureReport(REPORT_ID, packet);
+          this.log(`WR ${this.hex(packet.subarray(2, 33))}`);
+          await sleep(50);
+        }
+      });
+    }
+
+    async restoreLighting(header, modes) {
+      const active = header[0] & 0x3f;
+      for (let m = 1; m <= 8; m++) {
+        if (m !== active) await this.writeLightingMode(m, modes[m]);
+      }
+      if (active >= 1 && active <= 8) await this.writeLightingEffect(header, modes[active]);
+      else await this.writeLightingHeader(header);
+    }
+
     async applyLighting(profile, header, record, force = false) {
+      if (this.hid.productId !== 0x4100) throw new Error("请通过 USB 数据线连接键盘");
       const mode = header[0] & 0x3f;
       if (header.length !== 3 || mode < 1 || mode > 9 || (mode !== 9 && record?.length !== 25)) {
         throw new Error("灯光参数不完整，请重新读取键盘");
@@ -249,30 +292,35 @@ const W911 = (() => {
       let original;
       try {
         if (force && mode !== 9) {
-          const previous = await this.read(CMD.LIGHT, 0, 0, 3);
+          const previous = (await this.read(CMD.LIGHT, 0, 0, 25)).slice(0, 3);
           if (previous.length !== 3) throw new Error("无法读取原灯光模式");
           original = previous;
-          await this.writeLightingHeader([(original[0] & 0xc0) | 9, original[1], original[2]]);
+          await this.writeLightingHeader([0x89, original[1], original[2]]);
           await sleep(350);
           await checkProfile();
         }
-        let writeMode = mode !== 9;
         for (let attempt = 0; attempt < 2; attempt++) {
-          if (writeMode) {
-            await this.writeLightingMode(mode, record);
-            if (force) {
-              await sleep(150);
-              await checkProfile();
-            }
+          await this.writeLightingEffect(header, record);
+          await sleep(350);
+          await checkProfile();
+          if (force && mode !== 9) {
+            // Some related boards refresh only on the final header.
+            await this.writeLightingHeader(header);
+            await sleep(350);
           }
-          // The header triggers a refresh even when the mode number is unchanged.
-          await this.writeLightingHeader(header);
-          if (force) await sleep(350);
           const light = await this.readLighting();
           await checkProfile();
-          writeMode = mode !== 9 && !matches(record, light.modes[mode]);
-          if (!writeMode && matches(header, light.header)) return light;
-          this.log(`灯光第 ${attempt + 1} 次写入后，${writeMode ? "灯效参数" : "灯光头"}读回不一致`);
+          const modeOK = mode === 9 || matches(record, light.modes[mode]);
+          if (modeOK && matches(header, light.header)) {
+            // Check again after the device has had time to reload its live profile.
+            await sleep(450);
+            const stable = (await this.read(CMD.LIGHT, 0, 0, 25)).slice(0, 3);
+            const data = mode === 9 ? null : await this.read(CMD.LIGHT, 0, mode * 25, 25);
+            await checkProfile();
+            if (matches(header, stable) && (!data || matches(record, data))) return light;
+            throw new Error("灯光配置在延迟复查时已变化，请读取 USB 诊断");
+          }
+          this.log(`灯光第 ${attempt + 1} 次写入后，${modeOK ? "灯光头" : "灯效参数"}读回不一致`);
         }
         throw new Error("灯光写入未通过校验，请检查 USB 连接并重新读取键盘");
       } catch (error) {

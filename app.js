@@ -211,6 +211,7 @@
     state = { info, profile, keys, knob, light, power, macros: new Map() };
     $("#lt-layout").value = "auto";
     $("#lt-result").textContent = "";
+    $("#lt-report").textContent = "";
     state.colors = new Map();
     state.speedFirst = W911.speedFirst(light.modes);
     $("#lt-layout").options[0].textContent = state.speedFirst ? "自动推测：速度优先" : "自动推测：亮度优先";
@@ -561,10 +562,12 @@
     const selected = Number($("#lt-mode").value);
     if ((solid || selected !== 9) && !picker.valid()) return;
     const mode = solid ? CONSTANT : selected;
+    if (mode < 1 || mode > 9) return toast("请先选择灯效", true);
     const session = state;
     const device = dev;
     const h = session.light.header;
-    const header = [(h[0] & 0xc0) | mode, h[1], h[2]];
+    // Vendor LED_MAP uses 0x81..0x89. Preserve the device's LED mask.
+    const header = [0x80 | mode, h[1], h[2]];
     const result = $("#lt-result");
     await busy(async () => {
       try {
@@ -582,6 +585,7 @@
         result.textContent = "正在写入并核对颜色…";
         await stopShow();
         if (session !== state || device !== dev) throw new Error("设备已变化，请重新读取");
+        session.lastLighting = { header, rec };
         const light = await device.applyLighting(session.profile, header, rec, force);
         if (session !== state || device !== dev) return;
         session.light = light;
@@ -599,7 +603,7 @@
           }
         }
         result.textContent = (DEMO ? "模拟设备 · " : "") + LIGHT_MODES[mode - 1] +
-          " · 读回一致 " + active.join("  ");
+          " · 配置两次读回一致，实际灯色请以键盘为准 " + active.join("  ");
         toast(DEMO ? "演示模式：仅在模拟设备中生效" : "灯光配置已写入并读回核对");
       } catch (e) {
         result.textContent = e.message;
@@ -691,8 +695,7 @@
     rec[3] = 0x01; // Constant shows the color selected in the mask
     rec.set(W909Effects.color(W909Effects.LIST[show.index], t), 4);
     try {
-      // Queue both writes at once so a Stop can't land between them.
-      await Promise.all([dev.writeLightingMode(CONSTANT, rec), dev.writeLightingHeader([(header[0] & 0xc0) | CONSTANT, header[1], header[2]])]);
+      await dev.writeLightingEffect([0x81, header[1], header[2]], rec);
     } catch (e) {
       console.error(e);
       show = null;
@@ -707,8 +710,11 @@
     const { saved } = show;
     show = null;
     renderShows();
-    await dev.writeLightingMode(CONSTANT, saved.constant);
-    await dev.writeLightingHeader(saved.header);
+    if ((saved.header[0] & 0x3f) === CONSTANT) await dev.writeLightingEffect(saved.header, saved.constant);
+    else {
+      await dev.writeLightingMode(CONSTANT, saved.constant);
+      await dev.writeLightingHeader(saved.header);
+    }
   }
 
   function buildShows() {
@@ -764,8 +770,7 @@
     }
     await dev.writeKeys(p.keys);
     for (const layer of [0, 1]) await dev.writeKnobTable(layer, p.knob[layer]);
-    for (let m = 1; m <= 8; m++) await dev.writeLightingMode(m, p.lightModes[m]);
-    await dev.writeLightingHeader(p.lightHeader);
+    await dev.restoreLighting(p.lightHeader, p.lightModes);
     await dev.setSleepSeconds(p.sleepSeconds);
     await loadAll();
   }
@@ -826,8 +831,7 @@
       }
       await dev.writeKeys(saved.keys);
       for (const layer of [0, 1]) await dev.writeKnobTable(layer, saved.knob[layer]);
-      for (let m = 1; m <= 8; m++) await dev.writeLightingMode(m, saved.lightModes[m]);
-      await dev.writeLightingHeader(saved.lightHeader);
+      await dev.restoreLighting(saved.lightHeader, saved.lightModes);
       if (state.power) await dev.setSleepSeconds(state.power.sleepSeconds);
       await dev.setProfile(back);
       await loadAll();
@@ -928,6 +932,35 @@
     $("#lt-speed").addEventListener("input", (e) => ($("#lt-speed-v").textContent = e.target.value));
     $("#lt-layout").addEventListener("change", () => renderLightSettings(Number($("#lt-mode").value)));
 
+    $("#lt-probe").addEventListener("click", () => busy(async () => {
+      const device = dev, session = state;
+      const report = $("#lt-report");
+      report.textContent = "读取中…";
+      try {
+        const profile = await device.readProfile();
+        const light = await device.readLighting();
+        if (device !== dev || state !== session) return;
+        const mode = light.header[0] & 63;
+        const last = session.lastLighting;
+        const line = [
+          DEMO ? "模拟设备" : device.connectionName,
+          "固件 " + session.info.firmware + " · 板号 " + session.info.board,
+          "VID/PID " + device.hid.vendorId.toString(16) + "/" + device.hid.productId.toString(16) +
+            " · Feature 6 · 回包 " + device.featureBytes + " 字节",
+          "配置 " + (profile + 1) + " · 实机模式 " + mode,
+          "读取头 " + device.hex(light.header),
+          "当前记录 " + (light.modes[mode] ? device.hex(light.modes[mode]) : "无"),
+          "常亮记录 " + device.hex(light.modes[1])
+        ];
+        if (last) line.push("上次请求 " + device.hex(last.header) + " / " + (last.rec ? device.hex(last.rec) : "关灯"));
+        const text = line.join("\n");
+        report.textContent = text + (session.probe ? "\n\n上一次读取\n" + session.probe : "");
+        session.probe = text;
+      } catch (e) {
+        report.textContent = e.message;
+        throw e;
+      }
+    }));
     $("#lt-solid").addEventListener("click", () => applyLighting(false, true));
     $("#lt-apply").addEventListener("click", () => applyLighting());
     $("#lt-force").addEventListener("click", () => applyLighting(true));
