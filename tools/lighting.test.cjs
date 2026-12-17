@@ -75,3 +75,38 @@ test("force restores previous mode after a failed record transfer", async () => 
   await assert.rejects(dev.applyLighting(0, header, red, true), /transfer failed/);
   assert.equal((await dev.readLighting()).header[0], 0x87);
 });
+
+const colors = vm.runInNewContext(readFileSync(join(__dirname, "..", "w911-colors.js"), "utf8") + "\n;W911Colors");
+
+test("HEX round-trips exact RGB bytes, invalid colors are rejected", () => {
+  assert.deepEqual([...colors.parse("#12abCD")], [18, 171, 205]);
+  assert.equal(colors.hex(colors.parse("007aff")), "#007AFF");
+  for (const bad of ["", "#123", "fffffg", "#12345678"]) assert.equal(colors.parse(bad), null);
+});
+
+test("edit enables an inactive color without changing the source or high flag", () => {
+  const record = new Uint8Array(25);
+  record[3] = 0x90;
+  const draft = colors.draft(record);
+  assert.equal(draft.slot, 4);
+  draft.slot = 6;
+  draft.set([1, 2, 3]);
+  assert.equal(draft.encode(false)[3], 0xd0);
+  assert.equal(record[3], 0x90);
+  assert.deepEqual([...draft.encode(false).slice(-3)], [1, 2, 3]);
+  draft.data[3] = 128;
+  assert.throws(() => draft.encode(false), /至少/);
+});
+
+test("constant keeps the original selected slot across a device round trip", async () => {
+  const { dev } = setup();
+  const draft = colors.draft((await dev.readLighting()).modes[1]);
+  draft.set(colors.parse("#FA007B"));
+  const single = draft.encode(true);
+  assert.equal(single[3], 16);
+  assert.equal(single[4], 255);
+  const record = draft.encode(true, true);
+  const saved = await dev.applyLighting(0, header, record);
+  assert.deepEqual([...saved.modes[1].slice(4)], Array(7).fill([250, 0, 123]).flat());
+  assert.equal(colors.hex(colors.draft(saved.modes[1]).rgb()), "#FA007B");
+});

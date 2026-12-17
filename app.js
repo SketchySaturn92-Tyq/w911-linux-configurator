@@ -64,9 +64,6 @@
   }
   const keyValue = (i) => state.keys.slice(i * 4, i * 4 + 4);
   const knobValue = (layer, slot) => state.knob[layer].slice(slot * 4, slot * 4 + 4);
-  const rgbToHex = (r, g, b) => "#" + [r, g, b].map((x) => x.toString(16).padStart(2, "0")).join("");
-  const hexToRgb = (h) => [1, 3, 5].map((i) => parseInt(h.substr(i, 2), 16));
-
   // ---------- platform help ----------
   function platform() {
     // The user-agent string still carries the OS in Chromium browsers (Windows NT / CrOS / X11; Linux / Macintosh).
@@ -149,7 +146,7 @@
     readOnly = on;
     $("#readonly").hidden = !on;
     document.body.classList.toggle("read-only", on);
-    $$("#ed-apply, #lt-apply, #lt-force, #pw-apply, #profiles button, #restore, #factory, #clear-keys, #copy-profile, #shows button").forEach((b) => (b.disabled = on));
+    $$("#ed-apply, #lt-apply, #lt-solid, #lt-force, #pw-apply, #profiles button, #restore, #factory, #clear-keys, #copy-profile, #shows button").forEach((b) => (b.disabled = on));
   }
   function guardWrite() {
     if (readOnly) toast("Connected through the 2.4G receiver, so settings can't be changed. Use the USB cable.", true);
@@ -214,6 +211,7 @@
     state = { info, profile, keys, knob, light, power, macros: new Map() };
     $("#lt-layout").value = "auto";
     $("#lt-result").textContent = "";
+    state.colors = new Map();
     state.speedFirst = W911.speedFirst(light.modes);
     $("#lt-layout").options[0].textContent = state.speedFirst ? "自动推测：速度优先" : "自动推测：亮度优先";
     for (let i = 0; i < KEY_COUNT; i++) {
@@ -225,6 +223,7 @@
     fw.hidden = info.firmware === TESTED_FIRMWARE;
     fw.innerHTML = `<b>未验证的固件版本。</b>本页在固件 ${TESTED_FIRMWARE} 上测试过；你的键盘报告的是
       <b>${info.firmware || "未知"}</b>。只读查看是安全的；写入前请先点“备份配置”，以便恢复。`;
+    renderLighting();
     renderAll();
   }
 
@@ -296,7 +295,6 @@
   function renderAll() {
     $$("#profiles button").forEach((b) => b.classList.toggle("on", Number(b.dataset.profile) === state.profile));
     renderSlots();
-    renderLighting();
     if (state.power) {
       $("#pw-sleep").value = Math.max(1, Math.round(state.power.sleepSeconds / 60));
       $("#pw-off").textContent = `空闲 ${Math.round(state.power.powerOffSeconds / 60)} 分钟后关机`;
@@ -521,6 +519,13 @@
 
   // ---------- lighting ----------
   const CONSTANT = 1;
+  const picker = W911Colors.mount($("#lt-colors"), () => {
+    $("#lt-result").textContent = "颜色已修改，尚未写入";
+  });
+  function colors(mode) {
+    if (!state.colors.has(mode)) state.colors.set(mode, W911Colors.draft(lightRecord(mode)));
+    return state.colors.get(mode);
+  }
   function speedFirst() {
     const layout = $("#lt-layout").value;
     return layout === "auto" ? state.speedFirst : layout === "speed";
@@ -546,62 +551,61 @@
     $("#lt-speed").value = rec[alt ? 0 : 1];
     $("#lt-speed-v").textContent = $("#lt-speed").value;
     $("#lt-dir").value = String(rec[alt ? 1 : 2] ? 1 : 0);
-    const box = $("#lt-colors");
-    box.innerHTML = "";
-    const color = (i) => rgbToHex(rec[4 + i * 3], rec[5 + i * 3], rec[6 + i * 3]); // stored R,G,B (verified on the LEDs)
-    if (mode === CONSTANT) {
-      // Constant shows the one selected color (lowest enabled bit), so offer a single picker.
-      const sel = Math.max(0, [0, 1, 2, 3, 4, 5, 6].find((i) => rec[3] & (1 << i)) ?? 0);
-      box.innerHTML = `<label>Color <input type="color" data-single value="${color(sel)}"></label>`;
-      return;
-    }
-    for (let i = 0; i < 7; i++) {
-      const on = !!(rec[3] & (1 << i));
-      const l = document.createElement("label");
-      l.innerHTML = `<input type="color" value="${color(i)}"><span><input type="checkbox" ${on ? "checked" : ""}> ${i + 1}</span>`;
-      box.appendChild(l);
-    }
+    picker.show(colors(mode), mode === CONSTANT);
   }
 
-  async function applyLighting(force = false) {
-    if (guardWrite()) return;
-    const mode = Number($("#lt-mode").value);
-    const h = state.light.header;
+  async function applyLighting(force = false, solid = false) {
+    if (guardWrite() || !state?.light || document.body.classList.contains("busy")) return;
+    const selected = Number($("#lt-mode").value);
+    if (selected !== 9 && !picker.valid()) return;
+    const mode = solid ? CONSTANT : selected;
+    const session = state;
+    const device = dev;
+    const h = session.light.header;
     const header = [(h[0] & 0xc0) | mode, h[1], h[2]];
+    const result = $("#lt-result");
     await busy(async () => {
-      $("#lt-result").textContent = "";
-      await stopShow();
-      let rec;
-      if (mode >= 1 && mode <= 8) {
-        rec = Uint8Array.from(lightRecord(mode)); // keep colors the form doesn't show
-        const brightness = Number($("#lt-bright").value);
-        const speed = Number($("#lt-speed").value);
-        const dir = Number($("#lt-dir").value);
-        rec.set(speedFirst() ? [speed, dir, 5 - brightness] : [brightness, speed, dir]);
-        const single = $("#lt-colors input[data-single]");
-        if (single) {
-          for (let i = 0; i < (force ? 7 : 1); i++) rec.set(hexToRgb(single.value), 4 + i * 3);
-          rec[3] = 0x01; // select color 1 only
-        } else {
-          let mask = 0;
-          $$("#lt-colors label").forEach((l, i) => {
-            rec.set(hexToRgb(l.querySelector("input[type=color]").value), 4 + i * 3);
-            if (l.querySelector("input[type=checkbox]").checked) mask |= 1 << i;
-          });
-          rec[3] = mask;
-        }
-      }
       try {
-        state.light = await dev.applyLighting(state.profile, header, rec, force);
+        let rec;
+        if (solid) {
+          // Bypass effect controls. [6,0,0] is full brightness in either layout.
+          const target = W911Colors.draft(lightRecord(CONSTANT));
+          target.set(colors(selected).rgb());
+          rec = target.encode(true, true);
+          rec.set([6, 0, 0]);
+        } else if (mode >= 1 && mode <= 8) {
+          rec = colors(mode).encode(mode === CONSTANT, force && mode === CONSTANT);
+          const brightness = Number($("#lt-bright").value);
+          const speed = Number($("#lt-speed").value);
+          const dir = Number($("#lt-dir").value);
+          rec.set(speedFirst() ? [speed, dir, 5 - brightness] : [brightness, speed, dir]);
+        }
+        result.textContent = "正在写入并核对颜色…";
+        await stopShow();
+        if (session !== state || device !== dev) throw new Error("设备已变化，请重新读取");
+        const light = await device.applyLighting(session.profile, header, rec, force);
+        if (session !== state || device !== dev) return;
+        session.light = light;
+        const verified = rec && W911Colors.draft(light.modes[mode]);
+        if (verified) {
+          if (!solid) verified.slot = colors(mode).slot;
+          session.colors.set(mode, verified);
+        }
+        renderLighting();
+        const active = [];
+        if (rec) {
+          const actual = light.modes[mode];
+          for (let i = 0; i < 7; i++) {
+            if (actual[3] & (1 << i)) active.push(W911Colors.hex(actual.slice(4 + i * 3, 7 + i * 3)));
+          }
+        }
+        result.textContent = (DEMO ? "模拟设备 · " : "") + LIGHT_MODES[mode - 1] +
+          " · 读回一致 " + active.join("  ");
+        toast(DEMO ? "演示模式：仅在模拟设备中生效" : "灯光配置已写入并读回核对");
       } catch (e) {
-        $("#lt-result").textContent = e.message;
+        result.textContent = e.message;
         throw e;
       }
-      renderLighting();
-      $("#lt-result").textContent = (DEMO ? "模拟设备 · " : "") + (force ? "强制刷新" : "普通写入") +
-        " · 读回一致 · 模式 " + mode + (rec ? " · 参数 " + Array.from(rec.slice(0, 4)).join(", ") : "") +
-        "。若实灯未变，请切换参数顺序后重新设置并强制刷新。";
-      toast(DEMO ? "演示模式：仅在模拟设备中生效" : "灯光配置已写入并读回核对");
     });
   }
 
@@ -917,10 +921,14 @@
     };
     combo.wantsCombo = true;
     $("#ed-sc-capture").addEventListener("click", (e) => capture(e.currentTarget, combo));
-    $("#lt-mode").addEventListener("change", (e) => renderLightSettings(Number(e.target.value)));
+    $("#lt-mode").addEventListener("change", (e) => {
+      $("#lt-result").textContent = "";
+      renderLightSettings(Number(e.target.value));
+    });
     $("#lt-bright").addEventListener("input", (e) => ($("#lt-bright-v").textContent = e.target.value));
     $("#lt-speed").addEventListener("input", (e) => ($("#lt-speed-v").textContent = e.target.value));
     $("#lt-layout").addEventListener("change", () => renderLightSettings(Number($("#lt-mode").value)));
+    $("#lt-solid").addEventListener("click", () => applyLighting(false, true));
     $("#lt-apply").addEventListener("click", () => applyLighting());
     $("#lt-force").addEventListener("click", () => applyLighting(true));
     if ($("#show-list")) $("#show-list").addEventListener("click", (e) => {
