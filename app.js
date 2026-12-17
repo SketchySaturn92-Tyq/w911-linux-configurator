@@ -553,13 +553,14 @@
 
   async function applyLighting() {
     if (guardWrite()) return;
-    await stopShow();
     const mode = Number($("#lt-mode").value);
     const h = state.light.header;
     const header = [(h[0] & 0xc0) | mode, h[1], h[2]];
     await busy(async () => {
+      await stopShow();
+      let rec;
       if (mode >= 1 && mode <= 8) {
-        const rec = Uint8Array.from(lightRecord(mode)); // keep colors the form doesn't show
+        rec = Uint8Array.from(lightRecord(mode)); // keep colors the form doesn't show
         rec[0] = Number($("#lt-bright").value);
         rec[1] = Number($("#lt-speed").value);
         rec[2] = Number($("#lt-dir").value);
@@ -575,13 +576,10 @@
           });
           rec[3] = mask;
         }
-        await dev.writeLightingMode(mode, rec);
       }
-      // The LEDs only pick up changes when the header is written, so send it after the mode record.
-      await dev.writeLightingHeader(header);
-      state.light = await dev.readLighting();
+      state.light = await dev.applyLighting(state.profile, header, rec);
       renderLighting();
-      toast("灯光已写入");
+      toast(DEMO ? "演示模式：仅在模拟设备中生效" : "灯光配置已写入并读回核对");
     });
   }
 

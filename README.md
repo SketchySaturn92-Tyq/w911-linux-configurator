@@ -1,6 +1,6 @@
 # W911 Linux 配置器
 
-在线使用（GitHub Pages）：<https://ker0491.github.io/w911-linux-configurator/>
+在线使用（GitHub Pages）：<https://sketchysaturn92-tyq.github.io/w911-linux-configurator/>
 
 
 W911（SXS-W911 / USB 名称 `K100 Keyboard`，VID:PID `b6a4:4100`）的网页版改键工具。
@@ -150,6 +150,8 @@ CTRL  ALT [SPACE]    27
   中间 19 个键帽。照片颜色也参考了实物。
 
 ## 灯光
+
+点击「写入灯光」后，页面会读回并核对模式和参数。校验不一致时自动补写一次。读回一致只代表设备返回了预期配置，实际灯效请以键盘为准。回归测试可运行 `node --test tools/lighting.test.cjs`。
 
 固件只提供内置灯效；页面能改模式、颜色、亮度、速度、方向，**不能上传自定义动画或逐键颜色**。
 键盘背面的 LED 键用来切换灯效，页面设置会保存在键盘里。

@@ -235,6 +235,31 @@ const W911 = (() => {
       await this.write(CMD.LIGHT, 0, mode * 25, record25);
     }
 
+    async applyLighting(profile, header, record) {
+      const mode = header[0] & 0x3f;
+      if (header.length !== 3 || mode < 1 || mode > 9 || (mode !== 9 && record?.length !== 25)) {
+        throw new Error("灯光参数不完整，请重新读取键盘");
+      }
+      const checkProfile = async () => {
+        if (await this.readProfile() !== profile) throw new Error("当前配置已切换，请重新读取键盘");
+      };
+      const matches = (expected, actual) =>
+        expected.length === actual.length && expected.every((v, i) => v === actual[i]);
+      let writeMode = mode !== 9;
+      await checkProfile();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (writeMode) await this.writeLightingMode(mode, record);
+        // The header triggers an LED refresh even when the mode number is unchanged.
+        await this.writeLightingHeader(header);
+        const light = await this.readLighting();
+        await checkProfile();
+        writeMode = mode !== 9 && !matches(record, light.modes[mode]);
+        if (!writeMode && matches(header, light.header)) return light;
+        this.log(`灯光第 ${attempt + 1} 次写入后，${writeMode ? "灯效参数" : "灯光头"}读回不一致`);
+      }
+      throw new Error("灯光写入未通过校验，请检查 USB 连接并重新读取键盘");
+    }
+
     // Macro stream: [LE16 repeat][LE16 event-byte length][events...], max 512 bytes.
     async readMacro(slot) {
       const head = await this.read(CMD.MACRO, slot, 0, MAX_DATA);
