@@ -7,7 +7,7 @@
 
   const KEY_COUNT = 80;               // matrix indexes 0..79 (index = row*8 + col)
   const MACRO_SLOTS = 16;
-  const WEB_VERSION = 27;
+  const WEB_VERSION = 28;
   // W911 physical layout: 6 + 6 + 6 + 4 keycaps.
   // The matrix is transposed: slot = physical_column * 8 + physical_row (see KBconfig.ini in the vendor app).
   // 120 fine columns x 4 rows. Widths come from the STEP keycap models:
@@ -213,6 +213,12 @@
     $("#lt-result").textContent = "";
     $("#lt-report").textContent = "";
     state.colors = new Map();
+    state.orderKey = "w911-color-order:" + info.board + ":" + info.firmware;
+    const order = $("#lt-order");
+    order.options[0].textContent = "自动 · " + W911.colorOrder(info);
+    const saved = localStorage.getItem(state.orderKey);
+    order.value = ["GRB", "RGB"].includes(saved) ? saved : "auto";
+    state.order = order.value === "auto" ? W911.colorOrder(info) : order.value;
     $("#lt-reload").checked = W911.needsModeReload(info);
     state.speedFirst = W911.speedFirst(light.modes);
     $("#lt-layout").options[0].textContent = state.speedFirst ? "自动推测：速度优先" : "自动推测：亮度优先";
@@ -534,7 +540,7 @@
     const layout = $("#lt-layout").value;
     return layout === "auto" ? state.speedFirst : layout === "speed";
   }
-  function lightRecord(mode) { return state.light.modes[mode]; }
+  function lightRecord(mode) { return W911Colors.convertRecord(state.light.modes[mode], state.order); }
 
   function renderLighting() {
     if (!state?.light) return;
@@ -589,13 +595,14 @@
         result.textContent = "正在写入并核对颜色…";
         await stopShow();
         if (session !== state || device !== dev) throw new Error("设备已变化，请重新读取");
-        session.lastLighting = { header, rec };
+        const wire = W911Colors.convertRecord(rec, session.order);
+        session.lastLighting = { header, rec: wire, order: session.order };
         session.transition = null;
-        const light = await device.applyLighting(session.profile, header, rec, reloadMode);
+        const light = await device.applyLighting(session.profile, header, wire, reloadMode);
         session.transition = light.transition;
         if (session !== state || device !== dev) return;
         session.light = light;
-        const verified = rec && W911Colors.draft(light.modes[mode]);
+        const verified = rec && W911Colors.draft(lightRecord(mode));
         if (verified) {
           if (!solid) verified.slot = colors(mode).slot;
           session.colors.set(mode, verified);
@@ -603,7 +610,7 @@
         renderLighting();
         const active = [];
         if (rec) {
-          const actual = light.modes[mode];
+          const actual = lightRecord(mode);
           for (let i = 0; i < 7; i++) {
             if (actual[3] & (1 << i)) active.push(W911Colors.hex(actual.slice(4 + i * 3, 7 + i * 3)));
           }
@@ -624,7 +631,7 @@
     if (show) return W909Effects.color(W909Effects.LIST[show.index], (performance.now() - show.started) / 1000);
     const light = state?.light;
     const mode = light ? light.header[0] & 0x3f : 0;
-    const rec = light?.modes[mode];
+    const rec = light && lightRecord(mode);
     if (!rec) return null; // LED off, or not loaded
     const alt = speedFirst();
     const k = 0.3 + 0.7 * (alt ? Math.max(0, 5 - rec[2]) / 5 : Math.min(6, rec[0]) / 6);
@@ -687,7 +694,7 @@
   function startShow(index) {
     if (guardWrite() || !state?.light) return;
     const first = !show;
-    show = { index, started: performance.now(), saved: show?.saved || { header: Uint8Array.from(state.light.header), constant: Uint8Array.from(lightRecord(CONSTANT)) } };
+    show = { index, started: performance.now(), saved: show?.saved || { header: Uint8Array.from(state.light.header), constant: Uint8Array.from(state.light.modes[CONSTANT]) } };
     renderShows();
     if (first) showFrame();
   }
@@ -700,7 +707,8 @@
     const rec = Uint8Array.from(constant);
     if (!rec[0]) rec[0] = 4; // brightness 0 would hide the show
     rec[3] = 0x01; // Constant shows the color selected in the mask
-    rec.set(W909Effects.color(W909Effects.LIST[show.index], t), 4);
+    const [r, g, b] = W909Effects.color(W909Effects.LIST[show.index], t);
+    rec.set(state.order === "GRB" ? [g, r, b] : [r, g, b], 4);
     try {
       await dev.writeLightingEffect([0x81, header[1], header[2]], rec);
     } catch (e) {
@@ -937,6 +945,12 @@
     });
     $("#lt-bright").addEventListener("input", (e) => ($("#lt-bright-v").textContent = e.target.value));
     $("#lt-speed").addEventListener("input", (e) => ($("#lt-speed-v").textContent = e.target.value));
+    $("#lt-order").addEventListener("change", e => {
+      const value = e.target.value;
+      state.order = value === "auto" ? W911.colorOrder(state.info) : value;
+      localStorage.setItem(state.orderKey, value);
+      $("#lt-result").textContent = "已切换至 " + state.order + "，当前选色保留，写入后生效";
+    });
     $("#lt-layout").addEventListener("change", () => renderLightSettings(Number($("#lt-mode").value)));
 
     $("#lt-watch").addEventListener("click", () => busy(async () => {
@@ -988,7 +1002,7 @@
         }
         session.previousLight = light;
         session.previousProfile = profile;
-        if (last) line.push("上次请求 " + device.hex(last.header) + " / " + (last.rec ? device.hex(last.rec) : "关灯"));
+        if (last) line.push("上次请求（USB " + last.order + "） " + device.hex(last.header) + " / " + (last.rec ? device.hex(last.rec) : "关灯"));
         const text = line.join("\n");
         report.textContent = text + (session.probe ? "\n\n上一次读取\n" + session.probe : "");
         session.probe = text;

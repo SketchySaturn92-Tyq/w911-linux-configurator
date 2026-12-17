@@ -271,3 +271,30 @@ test("physical mode probe sends only reads and detects a changed header", async 
   await assert.rejects(dev.watchLightingMode(1, () => {}, () => true), /配置已切换/);
   assert.deepEqual(writes, []);
 });
+
+test("B01 GRB swaps R/G in every slot and reverses cleanly without changing backup bytes", () => {
+  const info = { board: "K2009-B01-261104", firmware: "3.0.3605" };
+  assert.equal(W911.colorOrder(info), "GRB");
+  assert.equal(W911.colorOrder({ ...info, board: "K2009-B00.260421" }), "RGB");
+  assert.equal(W911.colorOrder({ ...info, firmware: "2.3.0003" }), "RGB");
+  const raw = [4,0,0,1, ...Array.from({length:21}, (_,i) => i)];
+  const record = Uint8Array.from(raw);
+  const converted = colors.convertRecord(record, "GRB");
+  assert.deepEqual([...converted.slice(0,4)], raw.slice(0,4));
+  for (let i = 4; i < 25; i += 3) {
+    assert.deepEqual([...converted.slice(i,i+3)], [raw[i+1],raw[i],raw[i+2]]);
+  }
+  assert.deepEqual([...record], raw);
+  assert.deepEqual([...colors.convertRecord(converted, "GRB")], raw);
+  assert.deepEqual([...colors.convertRecord(record, "RGB")], raw);
+  assert.equal(colors.convertRecord(undefined, "GRB"), undefined);
+});
+
+test("reported green selection needs FF 00 00 on the B01 wire", async () => {
+  const { dev } = setup();
+  const record = colors.solidRecord(red, [0,255,0], 4, false);
+  const wire = colors.convertRecord(record, "GRB");
+  assert.deepEqual([...wire.slice(4)], Array(7).fill([255,0,0]).flat());
+  const light = await dev.applyLighting(0, header, wire);
+  assert.equal(colors.hex(colors.draft(colors.convertRecord(light.modes[1], "GRB")).rgb()), "#00FF00");
+});

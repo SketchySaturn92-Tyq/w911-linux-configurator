@@ -399,5 +399,9 @@ const W911 = (() => {
     return info?.board === "K2009-B01-261104" && info.firmware === "3.0.3605";
   }
 
-  return { Device, CMD, VID, VIDS, PIDS, speedFirst, needsModeReload };
+  function colorOrder(info) {
+    return info?.board === "K2009-B01-261104" && info.firmware === "3.0.3605" ? "GRB" : "RGB";
+  }
+
+  return { Device, CMD, VID, VIDS, PIDS, speedFirst, needsModeReload, colorOrder };
 })();

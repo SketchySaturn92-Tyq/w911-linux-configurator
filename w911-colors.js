@@ -6,6 +6,19 @@ const W911Colors = (() => {
     return match && match[1].match(/../g).map(pair => parseInt(pair, 16));
   }
 
+  // The same permutation encodes UI RGB to wire GRB and decodes it back.
+  // Keep backups, device state and diagnostics in the original wire order.
+  function convertRecord(record, order) {
+    if (!record || order !== "GRB") return record;
+    if (record.length !== 25) throw new Error("灯光数据不完整，请重新读取");
+    const out = Uint8Array.from(record);
+    for (let i = 4; i < 25; i += 3) {
+      out[i] = record[i + 1];
+      out[i + 1] = record[i];
+    }
+    return out;
+  }
+
   function draft(record) {
     if (record?.length !== 25) throw new Error("灯光数据不完整，请重新读取");
     const data = Uint8Array.from(record);
@@ -101,5 +114,5 @@ const W911Colors = (() => {
       valid: () => input.reportValidity()
     };
   }
-  return { mount, draft, hex, parse, solidRecord };
+  return { mount, draft, hex, parse, solidRecord, convertRecord };
 })();
